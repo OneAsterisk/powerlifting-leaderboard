@@ -54,6 +54,15 @@
 	Chart.register(...registerables);
 
 	onMount(() => {
+		// Subscription handled reactively when userId changes
+	});
+
+	// Re-subscribe whenever the viewed user changes
+	$: if (userId) {
+		if (unsubscribe) unsubscribe();
+		loading = true;
+		error = false;
+		lifts = [];
 		unsubscribe = getUserLiftsPersonal(userId, (fetchedLifts) => {
 			lifts = fetchedLifts.sort(
 				(a, b) =>
@@ -63,7 +72,7 @@
 			error = lifts.length === 0;
 			needsChartUpdate = true;
 		});
-	});
+	}
 
 	afterUpdate(() => {
 		if (needsChartUpdate && chartCanvas && lifts.length > 0) {
@@ -334,8 +343,12 @@
 		});
 	}
 
-	// Reactive updates
+	// Reactive updates (also react to weight unit changes)
 	$: if (chart && lifts.length > 0) {
+		needsChartUpdate = true;
+	}
+	$: if (chart && lifts.length > 0 && $weightUnit) {
+		// Trigger update when weight unit changes
 		needsChartUpdate = true;
 	}
 

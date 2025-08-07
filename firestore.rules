@@ -25,26 +25,30 @@ service cloud.firestore {
     }
     
     // ----------------------------
-    // Rules for the 'lifts' collection
+    // Rules for nested 'users/{uid}/lifts' collection
     // ----------------------------
-    match /lifts/{liftId} {
-      
-      // Publicly readable
+    match /users/{userId} {
       allow read: if true;
-      
-      // Allow users to create a lift
-      allow create: if isAuthenticated()
-                    && isCreatingOwnLift()
-                    && validLiftData(request.resource.data);
-      
-      // Allow users to update their own lifts
-      allow update: if isAuthenticated()
-                    && isOwningLift()
-                    && validLiftUpdate(request.resource.data, resource.data);
-      
-      // Allow users to delete their own lifts
-      allow delete: if isAuthenticated()
-                    && isOwningLift();
+      allow create, update: if isAuthenticated() && request.auth.uid == userId;
+
+      match /lifts/{liftId} {
+        // Publicly readable
+        allow read: if true;
+        
+        // Allow users to create a lift under their own user document
+        allow create: if isAuthenticated()
+                      && request.auth.uid == userId
+                      && validLiftData(request.resource.data);
+        
+        // Allow users to update their own lifts
+        allow update: if isAuthenticated()
+                      && request.auth.uid == userId
+                      && validLiftUpdate(request.resource.data, resource.data);
+        
+        // Allow users to delete their own lifts
+        allow delete: if isAuthenticated()
+                      && request.auth.uid == userId;
+      }
     }
     
     // ----------------------------
@@ -73,15 +77,9 @@ service cloud.firestore {
       return request.auth.uid == userId;
     }
     
-    // Check if the user is creating a lift with their own userId
-    function isCreatingOwnLift() {
-      return request.auth.uid == request.resource.data.userId;
-    }
-    
-    // Check if the user owns the lift they're trying to modify
-    function isOwningLift() {
-      return request.auth.uid == resource.data.userId;
-    }
+    // Legacy helpers retained for backwards compatibility (unused now)
+    function isCreatingOwnLift() { return true; }
+    function isOwningLift() { return true; }
     
     // Check if the user has admin role
     function isAdmin() {
@@ -111,7 +109,7 @@ service cloud.firestore {
     
     // Validate 'lifts' creation data
     function validLiftData(data) {
-      return data.keys().hasAll(['age', 'bench', 'deadlift', 'displayName', 'dotsScore', 'gender', 'selectedUniversity', 'squat', 'timestamp', 'total', 'userId'])
+      return data.keys().hasAll(['age', 'bench', 'deadlift', 'displayName', 'dotsScore', 'gender', 'selectedUniversity', 'squat', 'timestamp', 'total'])
              && data.age is number && data.age >= 15 && data.age <= 100
              && data.bench is number && data.bench >= 0
              && data.deadlift is number && data.deadlift >= 0
@@ -121,13 +119,12 @@ service cloud.firestore {
              && data.selectedUniversity is string && data.selectedUniversity.size() > 0 && data.selectedUniversity.size() <= 100
              && data.squat is number && data.squat >= 0
              && data.timestamp is timestamp && data.timestamp <= request.time
-             && data.total is number && data.total >= 0
-             && data.userId == request.auth.uid;
+             && data.total is number && data.total >= 0;
     }
     
     // Validate 'lifts' update data
     function validLiftUpdate(newData, existingData) {
-      return newData.keys().hasOnly(['age', 'bench', 'deadlift', 'dotsScore', 'squat', 'timestamp', 'total'])
+      return newData.keys().hasOnly(['age', 'bench', 'deadlift', 'dotsScore', 'squat', 'timestamp', 'total', 'gender', 'bodyWeight', 'selectedUniversity', 'liftType'])
              && newData.age is number && newData.age >= 15 && newData.age <= 100
              && newData.bench is number && newData.bench >= 0
              && newData.deadlift is number && newData.deadlift >= 0

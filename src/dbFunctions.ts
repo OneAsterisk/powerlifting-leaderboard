@@ -454,14 +454,31 @@ export const getUserLifts = (
 			const liftsRef = collection(db, 'users', userId, 'lifts');
 			const liftsQuery = query(liftsRef, orderBy('timestamp', 'desc'));
 
-			onSnapshot(liftsQuery, (liftsSnapshot) => {
-				const lifts: Lift[] = liftsSnapshot.docs.map((doc) => ({
-					...(doc.data() as Lift),
-					id: doc.id,
-					formattedDate: formatDate(doc.data().timestamp)
-				}));
-				callback(lifts);
-			});
+            onSnapshot(liftsQuery, (liftsSnapshot) => {
+                const lifts: Lift[] = liftsSnapshot.docs.map((doc) => {
+                    const data = doc.data();
+                    return {
+                        ...(data as Lift),
+                        id: doc.id,
+                        formattedDate: formatDate(data.timestamp),
+                        selectedUniversity: data.selectedUniversity || data.university || 'Not Specified',
+                        squat: data.squat || 0,
+                        bench: data.bench || 0,
+                        deadlift: data.deadlift || 0,
+                        total: data.total || (data.squat || 0) + (data.bench || 0) + (data.deadlift || 0),
+                        bodyWeight: data.bodyWeight || 0,
+                        dotsScore: data.dotsScore || 0,
+                        age: data.age || 0,
+                        displayName: data.displayName || '',
+                        gender: data.gender || 'Male',
+                        liftType: data.liftType || 'Gym Lift',
+                        liftUID: data.liftUID || doc.id,
+                        userId: data.userId || userId,
+                        timestamp: data.timestamp
+                    };
+                });
+                callback(lifts);
+            });
 		} else {
 			callback([]);
 		}

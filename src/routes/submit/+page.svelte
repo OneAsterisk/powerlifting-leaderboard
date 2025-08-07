@@ -152,11 +152,13 @@
 						<FormGroup class="form-group-mobile">
 							<InputGroup class="input-group-mobile">
 								<InputGroupText class="custom-label">Squat</InputGroupText>
-								<Input
-									type="text"
+                    <Input
+                                    type="number"
 									id="squat"
-									bind:value={squat}
-									pattern="^\d+(\.\d)?$"
+                                    bind:value={squat}
+                                    inputmode="decimal"
+                                    step="0.5"
+                                    min="0"
 									placeholder="0"
 									required
 									class="form-input"
@@ -168,11 +170,13 @@
 						<FormGroup class="form-group-mobile">
 							<InputGroup class="input-group-mobile">
 								<InputGroupText class="custom-label">Bench</InputGroupText>
-								<Input
-									type="text"
+                    <Input
+                                    type="number"
 									id="bench"
-									bind:value={bench}
-									pattern="^\d+(\.\d)?$"
+                                    bind:value={bench}
+                                    inputmode="decimal"
+                                    step="0.5"
+                                    min="0"
 									placeholder="0"
 									required
 									class="form-input"
@@ -184,11 +188,13 @@
 						<FormGroup class="form-group-mobile">
 							<InputGroup class="input-group-mobile">
 								<InputGroupText class="custom-label">Deadlift</InputGroupText>
-								<Input
-									type="text"
+                    <Input
+                                    type="number"
 									id="deadlift"
-									bind:value={deadlift}
-									pattern="^\d+(\.\d)?$"
+                                    bind:value={deadlift}
+                                    inputmode="decimal"
+                                    step="0.5"
+                                    min="0"
 									placeholder="0"
 									required
 									class="form-input"
@@ -241,11 +247,13 @@
 						<FormGroup class="form-group-mobile">
 							<InputGroup class="input-group-mobile">
 								<InputGroupText class="custom-label">Body Weight</InputGroupText>
-								<Input
-									type="text"
+                    <Input
+                                    type="number"
 									id="weight"
-									bind:value={bodyWeight}
-									pattern="^\d+(\.\d)?$"
+                                    bind:value={bodyWeight}
+                                    inputmode="decimal"
+                                    step="0.5"
+                                    min="0"
 									placeholder="0"
 									required
 									class="form-input"
