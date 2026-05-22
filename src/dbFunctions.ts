@@ -14,7 +14,8 @@ import {
 	serverTimestamp,
 	where,
 	getDocs,
-	deleteDoc
+	deleteDoc,
+	runTransaction
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import type { Lift, UserInfo } from './types';
@@ -26,7 +27,9 @@ interface UserData {
 	displayName: string;
 	email: string;
 	gender: string;
-	university: string;
+	selectedUniversity: string;
+	/** Legacy: older documents stored this as `university`. Read with fallback. */
+	university?: string;
 	userName: string;
 	stats: {
 		bestDots: number;
@@ -113,7 +116,7 @@ export const createOrUpdateUser = async (
 					displayName: user.displayName || '',
 					email: user.email || '',
 					gender: userInfo.gender || 'Male',
-					university: userInfo.university || '',
+					selectedUniversity: userInfo.selectedUniversity || userInfo.university || '',
 					userName: userInfo.userName || user.displayName || '',
 					stats: {
 						bestDots: 0,
@@ -203,41 +206,39 @@ export const submitLift = async (
 				timestamp: serverTimestamp()
 			});
 
-			// Update user stats
+			// Atomically update stats so concurrent submissions don't lose increments.
 			const userDocRef = doc(db, 'users', user.uid);
-			const userDoc = await getDoc(userDocRef);
-
-			if (userDoc.exists()) {
-				const userData = userDoc.data() as UserData;
-				const newStats = {
-					bestDots: Math.max(userData.stats?.bestDots || 0, dotsScore),
-					bestTotal: Math.max(userData.stats?.bestTotal || 0, total),
-					lastLiftDate: serverTimestamp(),
-					totalLifts: (userData.stats?.totalLifts || 0) + 1
-				};
-
-				await updateDoc(userDocRef, {
-					stats: newStats,
-					updatedAt: serverTimestamp()
-				});
-			} else {
-				// Create user document if it doesn't exist
-				await setDoc(userDocRef, {
-					displayName: user.displayName || '',
-					email: user.email || '',
-					gender: gender,
-					university: selectedUniversity,
-					userName: user.displayName || '',
-					stats: {
-						bestDots: dotsScore,
-						bestTotal: total,
-						lastLiftDate: serverTimestamp(),
-						totalLifts: 1
-					},
-					createdAt: serverTimestamp(),
-					updatedAt: serverTimestamp()
-				});
-			}
+			await runTransaction(db, async (tx) => {
+				const userDoc = await tx.get(userDocRef);
+				if (userDoc.exists()) {
+					const userData = userDoc.data() as UserData;
+					tx.update(userDocRef, {
+						stats: {
+							bestDots: Math.max(userData.stats?.bestDots || 0, dotsScore),
+							bestTotal: Math.max(userData.stats?.bestTotal || 0, total),
+							lastLiftDate: serverTimestamp(),
+							totalLifts: (userData.stats?.totalLifts || 0) + 1
+						},
+						updatedAt: serverTimestamp()
+					});
+				} else {
+					tx.set(userDocRef, {
+						displayName: user.displayName || '',
+						email: user.email || '',
+						gender: gender,
+						selectedUniversity: selectedUniversity,
+						userName: user.displayName || '',
+						stats: {
+							bestDots: dotsScore,
+							bestTotal: total,
+							lastLiftDate: serverTimestamp(),
+							totalLifts: 1
+						},
+						createdAt: serverTimestamp(),
+						updatedAt: serverTimestamp()
+					});
+				}
+			});
 		} catch (error) {
 			console.error('Error submitting lift:', error);
 			throw error;
@@ -429,7 +430,7 @@ export const getUserInfo = (
 				displayName: data.displayName,
 				userName: data.userName || data.displayName,
 				gender: data.gender,
-				selectedUniversity: data.university || 'Not Specified'
+				selectedUniversity: data.selectedUniversity || data.university || 'Not Specified'
 			});
 		} else {
 			callback(null);
@@ -442,49 +443,58 @@ export const getUserLifts = (
 	displayName: string,
 	callback: (lifts: Lift[]) => void
 ): (() => void) => {
-	// First find the user by displayName
 	const q = query(collection(db, 'users'), where('displayName', '==', displayName), limit(1));
 
-	const unsubscribe = onSnapshot(q, async (querySnapshot) => {
-		if (!querySnapshot.empty) {
-			const userDoc = querySnapshot.docs[0];
-			const userId = userDoc.id;
+	let liftsUnsubscribe: (() => void) | null = null;
 
-			// Now get their lifts from subcollection
-			const liftsRef = collection(db, 'users', userId, 'lifts');
-			const liftsQuery = query(liftsRef, orderBy('timestamp', 'desc'));
-
-            onSnapshot(liftsQuery, (liftsSnapshot) => {
-                const lifts: Lift[] = liftsSnapshot.docs.map((doc) => {
-                    const data = doc.data();
-                    return {
-                        ...(data as Lift),
-                        id: doc.id,
-                        formattedDate: formatDate(data.timestamp),
-                        selectedUniversity: data.selectedUniversity || data.university || 'Not Specified',
-                        squat: data.squat || 0,
-                        bench: data.bench || 0,
-                        deadlift: data.deadlift || 0,
-                        total: data.total || (data.squat || 0) + (data.bench || 0) + (data.deadlift || 0),
-                        bodyWeight: data.bodyWeight || 0,
-                        dotsScore: data.dotsScore || 0,
-                        age: data.age || 0,
-                        displayName: data.displayName || '',
-                        gender: data.gender || 'Male',
-                        liftType: data.liftType || 'Gym Lift',
-                        liftUID: data.liftUID || doc.id,
-                        userId: data.userId || userId,
-                        timestamp: data.timestamp
-                    };
-                });
-                callback(lifts);
-            });
-		} else {
-			callback([]);
+	const usersUnsubscribe = onSnapshot(q, (querySnapshot) => {
+		// Tear down any previous lifts listener before resubscribing.
+		if (liftsUnsubscribe) {
+			liftsUnsubscribe();
+			liftsUnsubscribe = null;
 		}
+
+		if (querySnapshot.empty) {
+			callback([]);
+			return;
+		}
+
+		const userDoc = querySnapshot.docs[0];
+		const userId = userDoc.id;
+		const liftsRef = collection(db, 'users', userId, 'lifts');
+		const liftsQuery = query(liftsRef, orderBy('timestamp', 'desc'));
+
+		liftsUnsubscribe = onSnapshot(liftsQuery, (liftsSnapshot) => {
+			const lifts: Lift[] = liftsSnapshot.docs.map((doc) => {
+				const data = doc.data();
+				return {
+					...(data as Lift),
+					id: doc.id,
+					formattedDate: formatDate(data.timestamp),
+					selectedUniversity: data.selectedUniversity || data.university || 'Not Specified',
+					squat: data.squat || 0,
+					bench: data.bench || 0,
+					deadlift: data.deadlift || 0,
+					total: data.total || (data.squat || 0) + (data.bench || 0) + (data.deadlift || 0),
+					bodyWeight: data.bodyWeight || 0,
+					dotsScore: data.dotsScore || 0,
+					age: data.age || 0,
+					displayName: data.displayName || '',
+					gender: data.gender || 'Male',
+					liftType: data.liftType || 'Gym Lift',
+					liftUID: data.liftUID || doc.id,
+					userId: data.userId || userId,
+					timestamp: data.timestamp
+				};
+			});
+			callback(lifts);
+		});
 	});
 
-	return unsubscribe;
+	return () => {
+		if (liftsUnsubscribe) liftsUnsubscribe();
+		usersUnsubscribe();
+	};
 };
 
 // Function to get lifts for a specific user (for personal dashboard)
@@ -570,33 +580,48 @@ export const updateLift = async (
 	liftId: string,
 	updatedLift: Partial<Lift>
 ): Promise<void> => {
-	if (user) {
-		try {
-			// Calculate total and dots score
-			const total: number =
-				(updatedLift.squat ?? 0) + (updatedLift.bench ?? 0) + (updatedLift.deadlift ?? 0);
-			const dotsScore: number = ageCoefCalc(
-				updatedLift.age ?? 23,
-				Calculate_DOTS(updatedLift.bodyWeight ?? 0, total, updatedLift.gender ?? 'Male')
-			);
-
-			const liftDocRef = doc(db, 'users', user.uid, 'lifts', liftId);
-			await updateDoc(liftDocRef, {
-				...updatedLift,
-				total,
-				dotsScore,
-				timestamp: serverTimestamp()
-			});
-
-			// Update user stats
-			await updateUserStats(user.uid);
-		} catch (error) {
-			console.error('Error updating lift:', error);
-			throw error;
-		}
-	} else {
-		console.error('User not authenticated');
+	if (!user) {
 		throw new Error('User not authenticated');
+	}
+
+	try {
+		const total: number =
+			(updatedLift.squat ?? 0) + (updatedLift.bench ?? 0) + (updatedLift.deadlift ?? 0);
+		const dotsScore: number = ageCoefCalc(
+			updatedLift.age ?? 23,
+			Calculate_DOTS(updatedLift.bodyWeight ?? 0, total, updatedLift.gender ?? 'Male')
+		);
+
+		// Whitelist update fields to match firestore.rules validLiftUpdate.
+		// Notably, do NOT overwrite `timestamp` — preserve the original lift date.
+		const allowed: Partial<Lift> = {};
+		const allowedKeys: (keyof Lift)[] = [
+			'age',
+			'bench',
+			'bodyWeight',
+			'deadlift',
+			'gender',
+			'liftType',
+			'selectedUniversity',
+			'squat'
+		];
+		for (const key of allowedKeys) {
+			if (updatedLift[key] !== undefined) {
+				(allowed as any)[key] = updatedLift[key];
+			}
+		}
+
+		const liftDocRef = doc(db, 'users', user.uid, 'lifts', liftId);
+		await updateDoc(liftDocRef, {
+			...allowed,
+			total,
+			dotsScore
+		});
+
+		await updateUserStats(user.uid);
+	} catch (error) {
+		console.error('Error updating lift:', error);
+		throw error;
 	}
 };
 
